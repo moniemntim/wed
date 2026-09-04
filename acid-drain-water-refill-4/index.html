@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>排酸補水大案4</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #0f172a;
+      --panel: #1f2937;
+      --panel-soft: #111827;
+      --text: #e5e7eb;
+      --muted: #9ca3af;
+      --line: #374151;
+      --accent: #38bdf8;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", Arial, sans-serif;
+      background: radial-gradient(circle at 10% 0%, #1e293b, var(--bg) 45%);
+      color: var(--text);
+    }
+
+    main {
+      margin: 0 auto;
+      max-width: 1100px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(1.3rem, 2vw, 1.8rem);
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .toolbar button {
+      border: 1px solid var(--line);
+      background: var(--panel-soft);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 8px 12px;
+      cursor: pointer;
+      font-size: 0.95rem;
+    }
+
+    .toolbar button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    #status {
+      min-height: 1.2rem;
+      color: var(--muted);
+      font-size: 0.95rem;
+    }
+
+    #viewerWrap {
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      overflow: auto;
+      background: #0b1120;
+      padding: 12px;
+      min-height: 60vh;
+    }
+
+    #pdfCanvas {
+      height: auto;
+      display: block;
+      margin: 0 auto;
+      background: white;
+    }
+
+    #fallbackViewer {
+      width: 100%;
+      height: 68vh;
+      border: none;
+      display: none;
+    }
+
+    #zoomValue {
+      color: var(--muted);
+      margin-left: auto;
+      font-variant-numeric: tabular-nums;
+    }
+
+    @media (max-width: 640px) {
+      main {
+        padding: 10px;
+      }
+
+      .toolbar {
+        gap: 6px;
+      }
+
+      .toolbar button {
+        flex: 1 1 auto;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>排酸補水大案4</h1>
+    <div class="toolbar">
+      <button id="zoomOut" disabled>縮小</button>
+      <button id="fitWidth" disabled>適合寬度</button>
+      <button id="zoomIn" disabled>放大</button>
+      <span id="zoomValue">100%</span>
+    </div>
+    <div id="status">準備載入 PDF…</div>
+    <div id="viewerWrap">
+      <canvas id="pdfCanvas" aria-label="排酸補水大案4 PDF 頁面"></canvas>
+      <iframe id="fallbackViewer" title="排酸補水大案4 PDF 內嵌檢視器"></iframe>
+    </div>
+  </main>
+
+  <script type="module">
+    const PDF_URL = "./排酸補水大案4.pdf";
+    const PDFJS_MODULE = "./vendor/pdf.min.mjs?v=6.3.289";
+    const PDFJS_WORKER = "./vendor/pdf.worker.min.mjs?v=6.3.289";
+
+    const state = {
+      pdfDoc: null,
+      pageNum: 1,
+      scale: 1,
+      fitWidth: true,
+      isLoading: false,
+      renderTask: null,
+      resizeTimer: null,
+      lastRenderScale: 1,
+      loaded: false,
+      fallbackUsed: false,
+    };
+
+    const zoomOut = document.getElementById("zoomOut");
+    const zoomIn = document.getElementById("zoomIn");
+    const fitWidthBtn = document.getElementById("fitWidth");
+    const zoomValue = document.getElementById("zoomValue");
+    const status = document.getElementById("status");
+    const canvas = document.getElementById("pdfCanvas");
+    const fallbackViewer = document.getElementById("fallbackViewer");
+    const ctx = canvas.getContext("2d");
+
+    const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+    const setStatus = (text) => {
+      status.textContent = text;
+    };
+
+    const showFallback = (reason) => {
+      if (state.fallbackUsed) return;
+      state.fallbackUsed = true;
+      state.pdfDoc = null;
+      if (state.renderTask) {
+        state.renderTask.cancel();
+        state.renderTask = null;
+      }
+      canvas.style.display = "none";
+      fallbackViewer.style.display = "block";
+      fallbackViewer.src = `${PDF_URL}#toolbar=0&navpanes=0&download=0`;
+      setStatus(reason || "PDF.js 無法載入，改用瀏覽器內建檢視器。");
+      zoomValue.textContent = "內嵌檢視";
+      zoomOut.disabled = true;
+      zoomIn.disabled = true;
+      fitWidthBtn.disabled = true;
+    };
+
+    const applyUiState = () => {
+      if (!state.loaded || state.fallbackUsed) return;
+      const percent = Math.round(state.lastRenderScale * 100);
+      zoomValue.textContent = `${percent}%`;
+    };
+
+    const renderPage = async () => {
+      if (!state.pdfDoc || state.isLoading || state.fallbackUsed) return;
+      state.isLoading = true;
+      setStatus("正在渲染頁面…");
+
+      try {
+        if (state.renderTask) {
+          state.renderTask.cancel();
+          state.renderTask = null;
+        }
+      } catch {}
+
+      try {
+        const page = await state.pdfDoc.getPage(state.pageNum);
+        const container = canvas.parentElement;
+        const availableWidth = Math.max(1, container.clientWidth - 24);
+
+        const baseViewport = page.getViewport({ scale: 1 });
+        const fitScale = availableWidth / baseViewport.width;
+        const renderScale = state.fitWidth ? fitScale : state.scale;
+        const effectiveScale = clamp(renderScale, 0.2, 6);
+        state.lastRenderScale = effectiveScale;
+
+        const viewport = page.getViewport({ scale: effectiveScale });
+        const dpr = Math.max(1, window.devicePixelRatio || 1);
+        const width = Math.floor(viewport.width * dpr);
+        const height = Math.floor(viewport.height * dpr);
+
+        canvas.width = width;
+        canvas.height = height;
+        canvas.style.width = `${viewport.width}px`;
+        canvas.style.height = `${viewport.height}px`;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, viewport.width, viewport.height);
+
+        state.renderTask = page.render({
+          canvasContext: ctx,
+          viewport,
+        });
+        await state.renderTask.promise;
+        state.renderTask = null;
+
+        applyUiState();
+        setStatus("PDF 已載入完成。");
+      } catch (error) {
+        if (error?.name === "RenderingCancelledException") {
+          return;
+        }
+        console.error("PDF render failed:", error);
+        showFallback("PDF 繪製失敗，改用瀏覽器內建檢視器。");
+      } finally {
+        state.isLoading = false;
+      }
+    };
+
+    const initPdf = async () => {
+      try {
+        const pdfjs = await import(PDFJS_MODULE);
+        pdfjs.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
+        const loadingTask = pdfjs.getDocument({ url: PDF_URL });
+        const pdfDoc = await loadingTask.promise;
+        state.pdfDoc = pdfDoc;
+        state.loaded = true;
+        zoomOut.disabled = false;
+        zoomIn.disabled = false;
+        fitWidthBtn.disabled = false;
+        await renderPage();
+      } catch (error) {
+        console.error("PDF.js initialization failed:", error);
+        showFallback("PDF.js 載入失敗，改用瀏覽器內建檢視器。");
+      }
+    };
+
+    zoomOut.addEventListener("click", () => {
+      if (state.fallbackUsed || state.isLoading) return;
+      state.scale = state.fitWidth ? state.lastRenderScale : state.scale;
+      state.fitWidth = false;
+      state.scale = clamp(state.scale * 0.9, 0.2, 6);
+      renderPage();
+    });
+
+    zoomIn.addEventListener("click", () => {
+      if (state.fallbackUsed || state.isLoading) return;
+      state.scale = state.fitWidth ? state.lastRenderScale : state.scale;
+      state.fitWidth = false;
+      state.scale = clamp(state.scale * 1.1, 0.2, 6);
+      renderPage();
+    });
+
+    fitWidthBtn.addEventListener("click", () => {
+      if (state.fallbackUsed || state.isLoading) return;
+      state.fitWidth = true;
+      renderPage();
+    });
+
+    window.addEventListener("resize", () => {
+      if (!state.loaded || state.fallbackUsed || !state.fitWidth) return;
+      if (state.resizeTimer) {
+        clearTimeout(state.resizeTimer);
+      }
+      state.resizeTimer = setTimeout(() => {
+        renderPage();
+      }, 120);
+    });
+
+    initPdf();
+  </script>
+</body>
+</html>
